@@ -294,7 +294,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   quality?: LX.Quality
   isRefresh: boolean
   allowToggleSource: boolean
-  /** 下载链路使用：账号风控冷却时不静默回落免费源（见 api-source buildAccountApi） */
+  /** 下载链路使用：账号任何失败都不静默回落免费源，交由供给池分发器转移（见 api-source buildAccountApi） */
   noRiskControlFallback?: boolean
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
 }): Promise<{

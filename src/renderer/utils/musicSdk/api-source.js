@@ -50,9 +50,10 @@ const buildAccountApi = (source, options = {}) => {
         promise: requestAccountSourceUrl({ source, type, musicInfo: songInfo }).then(
           res => ({ type, url: res.url }),
           err => {
-            // 下载链路声明 noRiskControlFallback：风控冷却等账号恢复比静默降级到免费源更符合预期
-            if (options.noRiskControlFallback && /^risk_control: /.test(err?.message ?? '')) throw err
-            // 账号解析失败时回落到当前生效音源（user_api 或内置）
+            // 下载链路声明 noRiskControlFallback：账号失败如实抛错，由供给池分发器转移下一个供给源（ADR 0007）。
+            // 不再静默回落生效音源——那会把三方交付虚标成 sourceChannel='account'（2026-10-20 客户机排查实证）
+            if (options.noRiskControlFallback) throw err
+            // 播放链路：账号解析失败时回落到当前生效音源（user_api 或内置）
             const fallback = getFallbackApi(source)
             if (fallback?.getMusicUrl) return fallback.getMusicUrl(songInfo, type).promise
             throw err

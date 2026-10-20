@@ -270,15 +270,21 @@ const getUrl = async(downloadInfo: LX.Download.ListItem, isRefresh: boolean = fa
   }
 
   // 统一供给池单循环（ADR 0007）：能力→健康→在途最少（纯空闲不看身份），任一失败转移下一个供给源；
-  // 账号只认冷却不记连败（buildAccountApi 内含「账号失败落生效音源」内联兜底，0005 延续），
+  // 账号只认冷却不记连败，下载链路账号失败如实抛错转移（内联兜底已移除，见 api-source buildAccountApi 修订）；
   // 脚本走（成员×平台）熔断；下载层成败经 metadata.poolMemberId 回灌（issue source-pool/01）
   let errorCode: LX.Download.ErrorCode | undefined
   let sawRiskControl = false
+  let scriptTries = 0
   const triedProviderIds: string[] = []
   while (triedProviderIds.length < DISPATCH_BUDGET) {
-    const provider = await pickProvider(source, quality, triedProviderIds)
+    // 预算保底：账号可用且未试过时，脚本最多烧 BUDGET-1 次机会，最后一次留给账号
+    // （事故 2026-10-20：3 个死脚本耗尽预算，账号被完全跳过，掉进兜底链乱搜）
+    const accountReserved = isAccountSourceActive(source) && !isPlatformCoolingDown(source) &&
+      !triedProviderIds.includes(`account:${source}`) && scriptTries >= DISPATCH_BUDGET - 1
+    const provider = await pickProvider(source, quality, triedProviderIds, accountReserved)
     if (!provider) break
     triedProviderIds.push(provider.id)
+    if (provider.kind == 'script') scriptTries++
     logToMain(`[dispatch] ${musicInfo.name} ${source}/${quality}: try ${provider.kind}:${provider.name} (${triedProviderIds.length}/${DISPATCH_BUDGET})`)
     const r = await toResult(resolveViaProvider(provider, musicInfo, quality, isRefresh))
     if (r.url) {
@@ -487,12 +493,17 @@ const canStartByCooldown = (downloadInfo: LX.Download.ListItem) => {
   return downloadInfo.metadata.quality == '128k'
 }
 
-// 等待通道恢复的任务停在等待队列：冷却显示剩余分钟，三方熔断显示稍后重试（文案变化才落盘）
+// 等待通道恢复的任务停在等待队列：冷却显示剩余分钟；三方熔断时若账号平台未登录，
+// 顺带亮出登录提示（事故 2026-10-20：账号未登录静默跳过 2300+ 次/日，用户只看到通道不可用，不知道解法是登录）
 const markChannelWaiting = (downloadInfo: LX.Download.ListItem) => {
   const source = downloadInfo.metadata.musicInfo.source
+  // 账号平台未登录才提示登录（kw/mg 无账号体系，platform_ i18n key 不存在，不能走该分支）
+  const isAccountPlatform = source == 'kg' || source == 'tx' || source == 'wy'
   const text = isPlatformCoolingDown(source)
     ? window.i18n.t('download_status_risk_control_cooldown', { num: Math.max(1, Math.ceil(((accountSource.status[source as LX.AccountSource.Platform]?.cooldownUntil ?? 0) - Date.now()) / 60000)) })
-    : window.i18n.t('download_status_spill_broken')
+    : isAccountPlatform && !isAccountSourceActive(source)
+      ? window.i18n.t('download_status_spill_broken_no_account', { name: window.i18n.t(`account_source__platform_${source}`) })
+      : window.i18n.t('download_status_spill_broken')
   if (downloadInfo.statusText != text) setStatusText(downloadInfo, text)
 }
 

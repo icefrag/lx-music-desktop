@@ -13,7 +13,9 @@ import { getScript, getUserApis } from './utils'
 import { sendPoolMemberInfo } from '@main/modules/winMain/rendererEvent/userApi'
 
 const INIT_TIMEOUT_MS = 20_000
-const REQUEST_TIMEOUT_MS = 20_000
+// 挂死的上游会收下连接但不回话，只能靠本超时止损：健康源实测 1-3s，6s 足够慢源，死源少烧 14s/次
+// （客户机 10-20 事故：两个死源各烧满 20s，单首歌解析前置耗时 40s+）
+const REQUEST_TIMEOUT_MS = 6_000
 const IDLE_TEARDOWN_MS = 10 * 60 * 1000
 
 const denyEvents = [

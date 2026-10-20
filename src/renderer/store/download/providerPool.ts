@@ -52,8 +52,10 @@ export const isDispatchEligible = async(source: string, quality: LX.Quality): Pr
   return isAccountSourceActive(source)
 }
 
-/** 选一个可服务（平台×音质）的空闲健康供给源；无候选返回 null */
-export const pickProvider = async(source: string, quality: LX.Quality, excludeIds: string[] = []): Promise<PoolProvider | null> => {
+/** 选一个可服务（平台×音质）的空闲健康供给源；无候选返回 null。
+ * accountOnly：分发器的预算保底（死源不许烧光预算）——脚本已试满 BUDGET-1 次且账号可用时，
+ * 只考虑账号，保证账号拿到最后一次尝试机会 */
+export const pickProvider = async(source: string, quality: LX.Quality, excludeIds: string[] = [], accountOnly = false): Promise<PoolProvider | null> => {
   let best: PoolProvider | null = null
   let bestInFlight = Number.MAX_SAFE_INTEGER
   const consider = (provider: PoolProvider, inFlight: number) => {
@@ -62,7 +64,7 @@ export const pickProvider = async(source: string, quality: LX.Quality, excludeId
       bestInFlight = inFlight
     }
   }
-  if (quality === '128k') {
+  if (quality === '128k' && !accountOnly) {
     for (const member of await getRoster()) {
       if (excludeIds.includes(member.id)) continue
       if (isMemberBroken(member.id, source)) continue
@@ -132,8 +134,8 @@ export const resolveViaProvider = async(provider: PoolProvider, musicInfo: LX.Mu
   if (provider.kind === 'account') {
     accountInFlightByPlatform.set(provider.platform, accountInFlight(provider.platform) + 1)
     try {
-      // 账号链路（musicSdk 账号 API）：内含「账号失败落生效音源」的内联兜底（0005 延续）；
-      // noRiskControlFallback：风控冷却抛错回分发器转移，不静默降级
+      // 账号链路（musicSdk 账号 API）：下载链路账号失败如实抛错回分发器转移，不静默降级
+      // （原 0005 的「账号失败落生效音源」内联兜底已从下载链路移除，仅播放链路保留，见 api-source buildAccountApi）
       return await getMusicUrl({ musicInfo, isRefresh, quality, allowToggleSource: false, noRiskControlFallback: true })
     } finally {
       accountInFlightByPlatform.set(provider.platform, accountInFlight(provider.platform) - 1)
